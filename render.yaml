@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: gran-lesa-demo-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m bot
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_MODE
+        value: webhook
+      - key: BOT_TOKEN
+        sync: false
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: ADMIN_ID
+        sync: false
+      - key: SETUP_CODE
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
