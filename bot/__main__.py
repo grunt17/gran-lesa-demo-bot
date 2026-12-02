@@ -2,11 +2,13 @@
 import asyncio
 import hmac
 import logging
+import os
 import time
 from contextlib import suppress
 
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F, Router
+from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
 from aiogram.types import BotCommand, BotCommandScopeChat, CallbackQuery, Message, Update
 from pydantic import ValidationError
 
@@ -78,6 +80,25 @@ async def notice_worker(bot: Bot, store: Store, settings: Settings) -> None:
         await asyncio.sleep(2)
 
 
+async def register_webhook(bot: Bot, dispatcher: Dispatcher, settings: Settings) -> None:
+    """Keep the HTTP service available while waiting out transient Telegram failures."""
+    while True:
+        try:
+            await bot.set_webhook(
+                settings.webhook_url, secret_token=settings.webhook_secret,
+                allowed_updates=dispatcher.resolve_used_update_types(), max_connections=1,
+            )
+        except TelegramRetryAfter as error:
+            LOG.warning("Telegram webhook registration rate-limited for %d s", error.retry_after)
+            await asyncio.sleep(max(1, error.retry_after))
+        except TelegramNetworkError:
+            LOG.warning("Telegram webhook registration will retry in 5 s")
+            await asyncio.sleep(5)
+        else:
+            LOG.info("Webhook registered")
+            return
+
+
 async def handle_webhook(request: web.Request) -> web.Response:
     supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "").encode()
     if not hmac.compare_digest(supplied, request.app[SECRET].encode()):
@@ -135,23 +156,19 @@ async def run() -> None:
     try:
         await store.open()
         dispatcher = make_dispatcher(store, settings)
+        if os.getenv("BOT_CONFIGURE_PROFILE") == "1":
+            await configure(bot, store, settings)
         if settings.mode == "polling":
             if (await bot.get_webhook_info()).url:
                 raise ValueError("The token already has a webhook. Stop cloud service before polling.")
-            await configure(bot, store, settings)
             worker = asyncio.create_task(notice_worker(bot, store, settings))
             await dispatcher.start_polling(bot, handle_as_tasks=False, close_bot_session=False)
             return
         runner = web.AppRunner(create_app(bot, dispatcher, store, settings), access_log=None)
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", settings.port).start()
-        await bot.set_webhook(
-            settings.webhook_url, secret_token=settings.webhook_secret,
-            allowed_updates=dispatcher.resolve_used_update_types(), max_connections=1,
-        )
-        await configure(bot, store, settings)
         worker = asyncio.create_task(notice_worker(bot, store, settings))
-        LOG.info("Webhook registered")
+        await register_webhook(bot, dispatcher, settings)
         await asyncio.Event().wait()
     finally:
         if worker:

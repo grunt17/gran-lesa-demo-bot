@@ -4,15 +4,17 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 from aiohttp.test_utils import TestClient, TestServer
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.exceptions import TelegramBadRequest
-from aiogram.methods import AnswerCallbackQuery, SendMessage
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.methods import AnswerCallbackQuery, SendMessage, SetWebhook
 
-from bot.__main__ import create_app, make_dispatcher
+from bot.__main__ import create_app, make_dispatcher, register_webhook
 from bot.admin import deliver_notices
 from bot.config import PROJECTS, SITE, Settings
 from bot.db import Store
@@ -28,12 +30,16 @@ class Recorder(BaseSession):
         super().__init__()
         self.calls = []
         self.expire_next_callback = False
+        self.rate_limit_registration = False
 
     async def close(self) -> None:
         pass
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
+        if self.rate_limit_registration and isinstance(method, SetWebhook):
+            self.rate_limit_registration = False
+            raise TelegramRetryAfter(method, "Too Many Requests", retry_after=7)
         if self.expire_next_callback and isinstance(method, AnswerCallbackQuery):
             self.expire_next_callback = False
             raise TelegramBadRequest(
@@ -53,6 +59,22 @@ class Recorder(BaseSession):
 
     def buttons(self, chat: int) -> list:
         return [button for row in self.last(chat).reply_markup.inline_keyboard for button in row]
+
+
+class RegistrationTest(unittest.IsolatedAsyncioTestCase):
+    async def test_respects_webhook_rate_limit(self) -> None:
+        settings = Settings(
+            fake_token(), 1, "", "webhook", "sqlite+aiosqlite:///:memory:",
+            ZoneInfo("Europe/Moscow"), "https://example.test/telegram", "s" * 24, 10000,
+        )
+        recorder = Recorder()
+        recorder.rate_limit_registration = True
+        bot = Bot(settings.token, session=recorder)
+        dispatcher = SimpleNamespace(resolve_used_update_types=lambda: ["message"])
+        with patch("bot.__main__.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            await register_webhook(bot, dispatcher, settings)
+        sleep.assert_awaited_once_with(7)
+        self.assertEqual(len(recorder.calls), 2)
 
 
 class StoreTest(unittest.IsolatedAsyncioTestCase):
