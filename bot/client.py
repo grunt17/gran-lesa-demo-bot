@@ -47,6 +47,18 @@ class Consultation(StatesGroup):
     confirm = State()
 
 
+async def acknowledge(
+    query: CallbackQuery, text: str | None = None, *, show_alert: bool = False,
+) -> None:
+    """A delayed webhook can still handle an action whose Telegram popup expired."""
+    try:
+        await query.answer(text, show_alert=show_alert)
+    except TelegramBadRequest as error:
+        detail = error.message.casefold()
+        if "query is too old" not in detail and "query id is invalid" not in detail:
+            raise
+
+
 def keyboard(*rows: list[tuple[str, str]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -113,14 +125,14 @@ async def reset_flow(state: FSMContext) -> None:
 
 @router.callback_query(F.data.in_({"menu", "abort"}))
 async def back(query: CallbackQuery, state: FSMContext) -> None:
-    await query.answer()
+    await acknowledge(query)
     await reset_flow(state)
     await welcome(query.message)
 
 
 @router.callback_query(F.data == "projects")
 async def projects(query: CallbackQuery) -> None:
-    await query.answer()
+    await acknowledge(query)
     await query.message.answer(
         "Ознакомьтесь с нашими проектами современных загородных домов. "
         "Найдите архитектурное решение, которое подойдет именно вам.",
@@ -140,7 +152,7 @@ async def show_dates(message: Message, state: FSMContext, store: Store, settings
 
 @router.callback_query(F.data == "book")
 async def begin(query: CallbackQuery, state: FSMContext, store: Store, settings: Settings) -> None:
-    await query.answer()
+    await acknowledge(query)
     existing = await store.active(query.from_user.id, clock(settings.timezone))
     if existing:
         await query.message.answer(card(existing), reply_markup=booking_buttons(existing.reference))
@@ -152,7 +164,7 @@ async def begin(query: CallbackQuery, state: FSMContext, store: Store, settings:
 
 @router.callback_query(F.data == "dates", StateFilter(Consultation.hour, Consultation.confirm))
 async def dates(query: CallbackQuery, state: FSMContext, store: Store, settings: Settings) -> None:
-    await query.answer()
+    await acknowledge(query)
     await show_dates(query.message, state, store, settings)
 
 
@@ -161,9 +173,9 @@ async def select_day(query: CallbackQuery, state: FSMContext, store: Store, sett
     day = query.data[4:]
     hours = (await store.schedule(clock(settings.timezone))).get(day, [])
     if not hours:
-        await query.answer("Эта дата уже недоступна.", show_alert=True)
+        await acknowledge(query, "Эта дата уже недоступна.", show_alert=True)
         return
-    await query.answer()
+    await acknowledge(query)
     await state.update_data(day=day)
     await state.set_state(Consultation.hour)
     await query.message.answer(
@@ -178,9 +190,9 @@ async def select_hour(query: CallbackQuery, state: FSMContext, store: Store, set
     data = await state.get_data()
     hours = (await store.schedule(clock(settings.timezone))).get(day, [])
     if data.get("day") != day or hour not in hours:
-        await query.answer("Это время уже недоступно.", show_alert=True)
+        await acknowledge(query, "Это время уже недоступно.", show_alert=True)
         return
-    await query.answer()
+    await acknowledge(query)
     await state.update_data(hour=hour)
     await state.set_state(Consultation.name)
     await query.message.answer("Как к вам обращаться? Можно указать вымышленное имя.", reply_markup=keyboard([CANCEL]))
@@ -214,7 +226,7 @@ async def show_topics(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data.in_({"phone:test", "phone:manual", "phone:contact"}), Consultation.phone)
 async def phone_option(query: CallbackQuery, state: FSMContext) -> None:
-    await query.answer()
+    await acknowledge(query)
     action = query.data.split(":")[1]
     if action == "test":
         await state.update_data(phone=TEST_PHONE)
@@ -266,7 +278,7 @@ async def show_confirmation(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data.regexp(r"^topic:[0-4]$"), Consultation.topic)
 async def topic(query: CallbackQuery, state: FSMContext) -> None:
-    await query.answer()
+    await acknowledge(query)
     selection = int(query.data[-1])
     if selection == len(TOPICS) - 1:
         await state.set_state(Consultation.question)
@@ -288,7 +300,7 @@ async def own_question(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "edit", Consultation.confirm)
 async def edit(query: CallbackQuery) -> None:
-    await query.answer()
+    await acknowledge(query)
     await query.message.answer(
         "Как начать изменение?",
         reply_markup=keyboard([("Дата и время", "dates")], [("Имя, телефон и тема", "edit:name")], [CANCEL]),
@@ -297,7 +309,7 @@ async def edit(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "edit:name", Consultation.confirm)
 async def edit_name(query: CallbackQuery, state: FSMContext) -> None:
-    await query.answer()
+    await acknowledge(query)
     await state.set_state(Consultation.name)
     await query.message.answer("Введите имя.", reply_markup=keyboard([CANCEL]))
 
@@ -306,9 +318,9 @@ async def edit_name(query: CallbackQuery, state: FSMContext) -> None:
 async def save(query: CallbackQuery, state: FSMContext, store: Store, settings: Settings) -> None:
     data = await state.get_data()
     if query.data[5:] != data.get("reference"):
-        await query.answer("Откройте актуальную карточку заявки.", show_alert=True)
+        await acknowledge(query, "Откройте актуальную карточку заявки.", show_alert=True)
         return
-    await query.answer()
+    await acknowledge(query)
     data.update(client=query.from_user.id, username=query.from_user.username or "")
     booking = await store.create(data, clock(settings.timezone))
     if not booking:
@@ -348,13 +360,13 @@ async def my_command(message: Message, store: Store, settings: Settings) -> None
 
 @router.callback_query(F.data == "mine")
 async def mine(query: CallbackQuery, store: Store, settings: Settings) -> None:
-    await query.answer()
+    await acknowledge(query)
     await show_mine(query.message, query.from_user.id, store, settings)
 
 
 @router.callback_query(F.data.regexp(r"^cancel:[a-f0-9]{32}$"))
 async def cancel(query: CallbackQuery, store: Store) -> None:
-    await query.answer()
+    await acknowledge(query)
     reference = query.data.split(":")[1]
     booking = await store.lookup(reference)
     if not booking or booking.client != query.from_user.id or booking.status not in {"new", "confirmed"}:
@@ -368,7 +380,7 @@ async def cancel(query: CallbackQuery, store: Store) -> None:
 
 @router.callback_query(F.data.regexp(r"^cancel-ok:[a-f0-9]{32}$"))
 async def cancel_confirm(query: CallbackQuery, store: Store) -> None:
-    await query.answer()
+    await acknowledge(query)
     booking = await store.change(query.data.split(":")[1], "cancelled", query.from_user.id)
     await query.message.answer(
         "Запись отменена. Время снова свободно." if booking else "Действующая запись не найдена.",

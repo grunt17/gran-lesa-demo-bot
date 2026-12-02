@@ -29,7 +29,7 @@ def make_dispatcher(store: Store, settings: Settings) -> Dispatcher:
 
     @fallback.callback_query(F.message.chat.type == "private")
     async def expired(query: CallbackQuery) -> None:
-        await query.answer("Эта кнопка устарела. Откройте /start или /admin.", show_alert=True)
+        await client.acknowledge(query, "Эта кнопка устарела. Откройте /start или /admin.", show_alert=True)
 
     @fallback.message(F.chat.type == "private")
     async def unknown(message: Message) -> None:

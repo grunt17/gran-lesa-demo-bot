@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
-from .client import MENU, card, grid, keyboard
+from .client import MENU, acknowledge, card, grid, keyboard
 from .config import Settings
 from .db import ACTIVE, STATUS, Booking, Store
 from .schedule import clock, days, label
@@ -136,9 +136,9 @@ async def manage(
 ) -> None:
     admin_id = await owner(store, settings)
     if query.from_user.id != admin_id:
-        await query.answer("Доступ закрыт.", show_alert=True)
+        await acknowledge(query, "Доступ закрыт.", show_alert=True)
         return
-    await query.answer()
+    await acknowledge(query)
     _, action, *args = query.data.split(":")
     message = query.message
     now = clock(settings.timezone)

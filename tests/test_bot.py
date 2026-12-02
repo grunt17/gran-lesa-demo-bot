@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo
 from aiohttp.test_utils import TestClient, TestServer
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import SendMessage
-from aiogram.types import Update
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import AnswerCallbackQuery, SendMessage
 
 from bot.__main__ import create_app, make_dispatcher
 from bot.admin import deliver_notices
@@ -27,12 +27,18 @@ class Recorder(BaseSession):
     def __init__(self) -> None:
         super().__init__()
         self.calls = []
+        self.expire_next_callback = False
 
     async def close(self) -> None:
         pass
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
+        if self.expire_next_callback and isinstance(method, AnswerCallbackQuery):
+            self.expire_next_callback = False
+            raise TelegramBadRequest(
+                method, "Bad Request: query is too old and response timeout expired or query ID is invalid"
+            )
         return True
 
     async def stream_content(self, *args, **kwargs):
@@ -162,6 +168,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await send(client, f"day:{day}", True)
         await send(client, f"hour:{day}:14:00", True)
         await send(client, "Александр")
+        recorder.expire_next_callback = True
         await send(client, "phone:test", True)
         await send(client, "topic:4", True)
         await send(client, "Можно посмотреть готовый проект?")
